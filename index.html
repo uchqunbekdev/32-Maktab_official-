@@ -381,8 +381,8 @@
             </div>
 
             <div>
-              <label class="block text-xs text-slate-400 mb-1">Barchaga ko'rinadigan URL (https://...mp4 yoki videos/fayl.mp4)</label>
-              <input type="text" id="media-url" placeholder="https://.../video.mp4 yoki videos/video.mp4"
+              <label class="block text-xs text-slate-400 mb-1">Barchaga ko'rinadigan URL (https://...mp4 yoki 24fps.mp4)</label>
+              <input type="text" id="media-url" placeholder="24fps.mp4 yoki https://.../video.mp4"
                      class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm outline-none focus:border-sky-500" />
             </div>
           </div>
@@ -420,6 +420,13 @@
         "pass": "Maktab32#2026"
       },
       "items": [
+        {
+          "id": "school-24fps",
+          "type": "video",
+          "title": "32-Maktab maxsus lavhasi (24fps)",
+          "desc": "Maktabimiz hayoti va jarayonlaridan tayyorlangan 24fps videolavha.",
+          "src": "24fps.mp4"
+        },
         {
           "id": "default-1",
           "type": "video",
@@ -724,80 +731,87 @@
         }
         const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
         if (file.size > MAX_FILE_SIZE) {
-          info.innerText = `Xato: Fayl hajmi ${sizeMB} MB! Maksimal chegara 100 MB.`;
-          info.className = "text-[11px] text-rose-400 font-bold mt-1 block";
-          input.value = "";
+          info.innerText = `Xato: Fayl hajmi ${sizeMB} MB (100 MB dan oshmasligi kerak).`;
+          info.className = "text-[11px] text-rose-400 mt-1 block";
         } else {
-          info.innerText = `Tanlandi: ${file.name} (${sizeMB} MB) — faqat sizda Blob rejimida ko'rinadi`;
-          info.className = "text-[11px] text-amber-300 font-semibold mt-1 block";
+          info.innerText = `Tanlangan fayl: ${sizeMB} MB (faqat sizda ko'rinadi)`;
+          info.className = "text-[11px] text-emerald-400 mt-1 block";
         }
       } catch (e) {}
     }
 
-    function handleMediaUpload(e) {
+    async function handleMediaUpload(e) {
       try {
         if (e && typeof e.preventDefault === 'function') e.preventDefault();
         const title = (document.getElementById('media-title')?.value || '').trim();
         const type = document.getElementById('media-type')?.value || 'video';
         const desc = (document.getElementById('media-desc')?.value || '').trim();
-        const fileInput = document.getElementById('media-file');
         const urlInput = (document.getElementById('media-url')?.value || '').trim();
+        const fileInput = document.getElementById('media-file');
         const file = fileInput && fileInput.files ? fileInput.files[0] : null;
 
-        if (!file && !urlInput) {
-          alert("Iltimos, barchaga ko'rinadigan URL kiriting yoki fayl tanlang!");
-          return;
-        }
+        if (!title || !desc) return;
+
+        const id = 'media-' + Date.now();
+        let src = '';
+        let isLocalBlob = false;
 
         if (urlInput) {
-          const id = 'media-' + Date.now();
-          appState.items.unshift({ id, type, title, desc, src: urlInput, fileName: '', isLocalBlob: false });
-          renderMedia();
-          renderAdminList();
-          if (e.target && typeof e.target.reset === 'function') e.target.reset();
-          alert("URL qo'shildi! Endi 'Yuklab olish' tugmasi bilan index.html ni eksport qilib GitHub'ga joylasangiz, barchaga ko'rinadi.");
+          src = urlInput;
+        } else if (file) {
+          if (file.size > MAX_FILE_SIZE) {
+            alert("Fayl hajmi 100 MB dan katta!");
+            return;
+          }
+          src = safeCreateObjectURL(file);
+          isLocalBlob = true;
+          if (db) {
+            try {
+              const tx = db.transaction(STORE_NAME, 'readwrite');
+              tx.objectStore(STORE_NAME).put({
+                id,
+                type,
+                title,
+                desc,
+                blob: file,
+                fileName: file.name
+              });
+            } catch (dbErr) {}
+          }
+        } else {
+          alert("Iltimos, URL kiriting yoki fayl tanlang.");
           return;
         }
 
-        if (file) {
-          if (file.size > MAX_FILE_SIZE) {
-            alert("Fayl hajmi 100 MB dan oshmasligi kerak!");
-            return;
-          }
-          const id = 'media-' + Date.now();
-          const objUrl = safeCreateObjectURL(file);
-          if (!objUrl) {
-            alert("Brauzer Blob URL yaratishni blokladi. URL havola orqali kiriting.");
-            return;
-          }
+        appState.items.unshift({
+          id,
+          type,
+          title,
+          desc,
+          src,
+          isLocalBlob
+        });
 
-          try {
-            if (db) {
-              const tx = db.transaction(STORE_NAME, 'readwrite');
-              tx.objectStore(STORE_NAME).put({ id, type, title, desc, blob: file, fileName: file.name });
-            }
-          } catch (err) {}
+        renderMedia();
+        renderAdminList();
 
-          appState.items.unshift({ id, type, title, desc, src: objUrl, fileName: file.name, isLocalBlob: true });
-          renderMedia();
-          renderAdminList();
-          if (e.target && typeof e.target.reset === 'function') e.target.reset();
-          const sizeInfo = document.getElementById('file-size-info');
-          if (sizeInfo) sizeInfo.innerText = "Hajm chegarasi: 100 MB";
-          alert("Fayl faqat sizning qurilmangizda (Blob) qo'shildi. Boshqalarga ham ko'rinishi uchun .mp4 faylni GitHub'ga yuklab, URL maydoniga havolasini kiriting.");
-        }
+        document.getElementById('media-title').value = '';
+        document.getElementById('media-desc').value = '';
+        document.getElementById('media-url').value = '';
+        if (fileInput) fileInput.value = '';
+        checkFileSize(fileInput);
       } catch (err) {}
     }
 
-    function deleteMediaItem(id) {
+    function deleteMedia(id) {
       try {
         appState.items = appState.items.filter(item => item.id !== id);
-        try {
-          if (db) {
+        if (db) {
+          try {
             const tx = db.transaction(STORE_NAME, 'readwrite');
             tx.objectStore(STORE_NAME).delete(id);
-          }
-        } catch (err) {}
+          } catch (e) {}
+        }
         renderMedia();
         renderAdminList();
       } catch (e) {}
@@ -807,20 +821,17 @@
       try {
         const list = document.getElementById('admin-media-list');
         if (!list) return;
+        if (!appState.items.length) {
+          list.innerHTML = `<p class="text-xs text-slate-400">Hozircha fayllar yo'q.</p>`;
+          return;
+        }
         list.innerHTML = appState.items.map(item => `
-          <div class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <span class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${item.type === 'video' ? 'bg-sky-500/15 text-sky-400' : 'bg-indigo-500/15 text-indigo-400'}">
-                <i class="fas ${item.type === 'video' ? 'fa-video' : 'fa-image'} text-xs"></i>
-              </span>
-              <div class="truncate">
-                <p class="text-xs font-bold text-white truncate">${item.title}</p>
-                <p class="text-[11px] ${item.isLocalBlob ? 'text-amber-300' : 'text-emerald-300'} truncate">
-                  ${item.isLocalBlob ? 'Faqat sizda (Blob) — boshqalarga ko‘rinmaydi' : 'Barchaga ko‘rinadi: ' + item.src}
-                </p>
-              </div>
+          <div class="flex items-center justify-between gap-3 bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-xs">
+            <div class="min-w-0">
+              <span class="font-bold text-white block truncate">${item.title}</span>
+              <span class="text-slate-400 truncate block">${item.type.toUpperCase()} — ${item.isLocalBlob ? 'Mahalliy (faqat sizda)' : item.src}</span>
             </div>
-            <button type="button" onclick="deleteMediaItem('${item.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white text-[11px] font-bold transition cursor-pointer shrink-0">
+            <button type="button" onclick="deleteMedia('${item.id}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-400 hover:bg-rose-500 hover:text-white font-bold transition shrink-0 cursor-pointer">
               O'chirish
             </button>
           </div>
@@ -831,45 +842,29 @@
     function exportForGitHub() {
       try {
         const publicItems = appState.items
-          .filter(i => !i.isLocalBlob)
+          .filter(i => !i.isLocalBlob && i.src && !i.src.startsWith('blob:'))
           .map(({ id, type, title, desc, src }) => ({ id, type, title, desc, src }));
 
-        const localOnlyCount = appState.items.filter(i => i.isLocalBlob).length;
+        const payload = JSON.stringify({
+          admin: DEFAULT_ADMIN,
+          items: publicItems
+        }, null, 2);
 
-        const cloneDoc = document.documentElement.cloneNode(true);
-        const modal = cloneDoc.querySelector('#admin-modal');
-        if (modal) {
-          modal.classList.add('hidden');
-          modal.classList.remove('flex');
-        }
-        const preloader = cloneDoc.querySelector('#preloader');
-        if (preloader) preloader.classList.remove('hidden-loader');
-
-        const dataScript = cloneDoc.querySelector('#embedded-data');
+        const dataScript = document.getElementById('embedded-data');
         if (dataScript) {
-          dataScript.textContent = JSON.stringify({
-            admin: DEFAULT_ADMIN,
-            items: publicItems
-          });
+          dataScript.textContent = '\n    ' + payload.split('\n').join('\n    ') + '\n  ';
         }
 
-        const finalHTML = '<!DOCTYPE html>\n' + cloneDoc.outerHTML;
-        const blob = new Blob([finalHTML], { type: 'text/html;charset=utf-8' });
-        const link = document.createElement('a');
-        link.href = safeCreateObjectURL(blob);
-        link.download = 'index.html';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-
-        if (localOnlyCount > 0) {
-          alert(`index.html yuklab olindi. Diqqat: qurilmadan yuklangan ${localOnlyCount} ta Blob fayl faqat sizda ko'rinadi; boshqalarga ko'rinishi uchun videoni GitHub'ga yuklab, URL orqali qo'shing.`);
-        } else {
-          alert("index.html muvaffaqiyatli yuklab olindi! Uni GitHub repozitoriyga joylashtiring.");
-        }
-      } catch (e) {
-        alert("Eksport qilishda xatolik yuz berdi.");
-      }
+        const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+        const url = safeCreateObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } catch (e) {}
     }
   </script>
 </body>
